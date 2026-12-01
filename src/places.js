@@ -60,7 +60,14 @@ export const placesLabel = (s) => {
 export const decisionFor = (s, meId) => (s.createdBy === meId || meId === 'admin') && sessionState(s, meId).needsDecision;
 
 // Sondage ouvert = ni clôturé ni annulé
-export const isOpenPoll = (p) => p.status !== 'closed' && p.status !== 'cancelled';
+// Sondage expiré : encore ouvert mais toutes ses dates sont passées (aucune séance possible)
+const optStartMs = (o) => { const [y, m, d] = String(o.date).split('-').map(Number); return new Date(y, m - 1, d, 0, o.s || 0).getTime(); };
+export const isExpiredPoll = (p, now = Date.now()) => p.status !== 'closed' && p.status !== 'cancelled'
+  && (p.options || []).length > 0 && (p.options || []).every((o) => optStartMs(o) <= now);
+// Archivé : terminé depuis plus de 24 h (après la fin de sa dernière date)
+const optEndMs = (o) => { const [y, m, d] = String(o.date).split('-').map(Number); return new Date(y, m - 1, d, 0, o.e || o.s || 0).getTime(); };
+export const isArchivedPoll = (p, now = Date.now()) => isExpiredPoll(p, now) && (p.options || []).every((o) => optEndMs(o) + 24 * 3600000 <= now);
+export const isOpenPoll = (p) => p.status !== 'closed' && p.status !== 'cancelled' && !isExpiredPoll(p);
 
 // « Peut-être » du sondage d'origine qui n'ont pas encore confirmé ou refusé.
 // Les séances créées avant cette fonction n'ont pas la liste : on la retrouve dans le sondage (rattrapage).

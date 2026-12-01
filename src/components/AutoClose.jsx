@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { CalendarCheck, Save } from 'lucide-react';
-import { autoPick, dueAutoClose } from '../autoclose';
+import { autoExtra, autoPick, dueAutoClose } from '../autoclose';
 import { cancelSession, claimAutoClose, closePoll, mailEvent, saveSessionInfo, skipAutoClose } from '../data';
 import { isOver } from '../attendance';
 import { isReadOnly } from '../testmode';
@@ -28,10 +28,8 @@ export function useAutoClose(polls) {
         if (!(await claimAutoClose(p))) return;
         const opt = autoPick(p);
         if (!opt) return skipAutoClose(p);
-        const format = p.format || 'hybride';
         const sp = p.spotId && spots.find((x) => x.id === p.spotId);
-        const prepared = { ...(sp ? spotInfo(sp) : { place: p.place || '' }), ...(p.sessionInfo || {}) };
-        await closePoll(p, opt, { format, notify: true, auto: true, spotId: p.spotId || null, infoData: infoData(format, prepared), needsInfo: !filled(format, prepared) }, 'Automatique (date limite)');
+        await closePoll(p, opt, autoExtra(p, sp ? spotInfo(sp) : null), 'Automatique (date limite)');
       })().catch((e) => console.warn('autoClose', e));
     }
   }, [polls, tick]); // eslint-disable-line react-hooks/exhaustive-deps

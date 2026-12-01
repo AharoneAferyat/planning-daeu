@@ -9,7 +9,7 @@ import {
 } from '../data';
 import { fmt, fmtDay, fmtDayShort, isPast, isoDate, parseIso, timeAgo, toHHMM, toMin, uid } from '../utils';
 import { Avatar, AvatarStack, CharCount, ConfirmButton, Empty, Modal, PeopleGroups, PeopleModal } from './ui';
-import { isHybrid, isMaybe, isOpenPoll, maybesOf, placesLabel, pollModeOf, sessionState, splitPlaces, yesByMode, yesOrder } from '../places';
+import { isArchivedPoll, isExpiredPoll, isHybrid, isMaybe, isOpenPoll, maybesOf, placesLabel, pollModeOf, sessionState, splitPlaces, yesByMode, yesOrder } from '../places';
 import { hiddenId } from '../testmode';
 import SessionInfoBlock, { hasInfo as hasAnyInfo, InfoFields, infoData, markInfoSeen } from './SessionInfo';
 import { changeMessage, pollMessage, sessionMessage, shareWhatsApp } from '../share';
@@ -67,9 +67,11 @@ export default function PollsView({ polls, sessions, people, me, isAdmin, onSess
   const upcoming = sessions.filter((s) => !isPast(s.date, s.e) && !s.cancelled);
   const cancelledSessions = sessions.filter((s) => !isPast(s.date, s.e) && s.cancelled);
   const past = sessions.filter((s) => isPast(s.date, s.e)).reverse();
-  const open = polls.filter(isOpenPoll);
+  // En cours + « Terminé » (dates passées, pendant 24 h) ; ensuite rangés dans les archives
+  const open = polls.filter((p) => p.status !== 'closed' && p.status !== 'cancelled' && !isArchivedPoll(p));
   const closed = polls.filter((p) => p.status === 'closed');
   const cancelledPolls = polls.filter((p) => p.status === 'cancelled');
+  const expiredPolls = polls.filter((p) => isArchivedPoll(p));
   const card = (p, extra = {}) => <PollCard key={p.id} poll={p} people={people} me={me} isAdmin={isAdmin} settings={settings} flaky={flaky} onEdit={() => openPollForm(p)} {...extra} />;
   const row = (s) => <SessionRow key={s.id} s={s} people={people} me={me} onClick={() => onSession(s)} isToday={s.date === today} maybe={isMaybe(s, polls, me?.id)} />;
 
@@ -93,6 +95,9 @@ export default function PollsView({ polls, sessions, people, me, isAdmin, onSess
         <Fold title="Sondages terminés" count={closed.length}>
           {closed.map((p) => card(p, { onSession: () => { const s = sessions.find((x) => x.id === p.sessionId); if (s) onSession(s); } }))}
         </Fold>
+        {expiredPolls.length > 0 && <Fold title="Sondages archivés (terminés sans séance)" count={expiredPolls.length}>
+          {expiredPolls.map((p) => card(p))}
+        </Fold>}
         <Fold title="Sondages annulés" count={cancelledPolls.length}>
           {cancelledPolls.map((p) => card(p))}
         </Fold>
@@ -161,6 +166,7 @@ function optionGroups(poll, o, allPeople, settings) {
 function PollCard({ poll, people, me, isAdmin, onEdit, onSession, onTouched, settings, flaky }) {
   const closed = poll.status === 'closed' || poll.status === 'cancelled';
   const isCancelled = poll.status === 'cancelled';
+  const expired = isExpiredPoll(poll);
   const myVotes = (me && poll.votes?.[me.id]) || {};
   const [draft, setDraft] = useState(myVotes);
   const liveKey = JSON.stringify(myVotes);
@@ -172,7 +178,7 @@ function PollCard({ poll, people, me, isAdmin, onEdit, onSession, onTouched, set
   const [detail, setDetail] = useState(null); // option
   const [votersOpen, setVotersOpen] = useState(false);
   const canManage = isAdmin || (me && poll.createdBy === me.id);
-  const canVote = !closed && me && me.id !== 'admin';
+  const canVote = !closed && !expired && me && me.id !== 'admin';
   const voters = Object.keys(poll.votes || {}).map((id) => people.find((p) => p.id === id)).filter(Boolean);
   const notVoted = people.filter((p) => !poll.votes?.[p.id] && personInAudience(poll, p));
   const scores = Object.fromEntries(poll.options.map((o) => [o.id, scoreOf(poll, o.id)]));
@@ -199,17 +205,19 @@ function PollCard({ poll, people, me, isAdmin, onEdit, onSession, onTouched, set
   const detailData = detail && optionGroups(poll, detail, people, settings);
 
   return (
-    <div className={'card poll' + (closed ? ' closed' : '') + (isCancelled ? ' cancelled' : '') + (canVote && !iVoted ? ' todo' : '') + (poll.subject && SUBJECTS[poll.subject] ? ' has-sc' : '')}
+    <div className={'card poll' + (closed || expired ? ' closed' : '') + (isCancelled ? ' cancelled' : '') + (canVote && !iVoted ? ' todo' : '') + (poll.subject && SUBJECTS[poll.subject] ? ' has-sc' : '')}
       id={`poll-${poll.id}`} style={poll.subject && SUBJECTS[poll.subject] ? { '--sc': SUBJECTS[poll.subject].color } : undefined}>
       <div className="poll-head">
         <div className="grow">
           {canVote && !iVoted && <span className="pill warn todo-pill">À toi de voter</span>}
+          {expired && <span className="pill done-pill">Terminé</span>}
           <h4>{poll.title}</h4>
           <div className="muted tiny">
             par {poll.createdByName} · {timeAgo(poll.createdAt)}
             {poll.deadline && <> · réponse avant le {deadlineLabel(poll)}{deadlinePassed && !closed ? ' (dépassé)' : ''}{poll.autoClose && !closed && !poll.autoSkipped ? ' · séance créée automatiquement à cette heure' : ''}</>}
           </div>
-          {poll.autoSkipped && !closed && canManage && <p className="muted tiny">⏳ Date limite passée sans aucun « Oui » sur une date à venir : la séance n’a pas été créée automatiquement.</p>}
+          {expired && <p className="expired-note">⌛ Toutes les dates sont passées : sondage terminé sans séance (aucun mail envoyé). {isArchivedPoll(poll) ? '' : 'Il passe dans les archives 24 h après sa dernière date.'}{canManage ? ' Pour le relancer, modifie-le et propose de nouvelles dates.' : ''}</p>}
+          {poll.autoSkipped && !closed && !expired && canManage && <p className="muted tiny">⏳ Date limite passée sans aucun « Oui » sur une date à venir : la séance n’a pas été créée automatiquement.</p>}
           {!closed && <ChangeNote x={poll} />}
           {poll.description && <p className="poll-desc">{poll.description}</p>}
           <AudiencePill item={poll} />
@@ -325,7 +333,7 @@ function PollCard({ poll, people, me, isAdmin, onEdit, onSession, onTouched, set
           </span>
         )}
         <span className="grow" />
-        {!closed && canManage && <button className="btn" onClick={() => setClosing(true)}><Lock size={16} /> Clôturer</button>}
+        {!closed && !expired && canManage && <button className="btn" onClick={() => setClosing(true)}><Lock size={16} /> Clôturer</button>}
         {closed && !isCancelled && <button className="btn small" onClick={onSession}><CalendarCheck size={15} /> Voir la séance</button>}
         {closed && !isCancelled && canManage && <ConfirmButton className="btn small ghost" confirmText="Rouvrir (supprime la séance) ?" onConfirm={() => reopenPoll(poll, actorName(me))}><RotateCcw size={15} /> Rouvrir</ConfirmButton>}
       </div>

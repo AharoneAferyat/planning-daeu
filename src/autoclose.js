@@ -1,6 +1,7 @@
 // Date limite des sondages : heure précise + création automatique de la séance
 import { hiddenId } from './testmode';
 import { fmt, fmtDay, parseIso, toMin } from './utils';
+import { splitPlaces, yesByMode, yesOrder } from './places';
 
 export function scoreOf(poll, optId) {
   let yes = 0, maybe = 0, no = 0;
@@ -34,4 +35,41 @@ export function autoPick(poll, now = Date.now()) {
   return opts[0]?.o || null;
 }
 // Sondage à clôturer automatiquement maintenant ?
-export const dueAutoClose = (p, now = Date.now()) => p.status === 'open' && p.autoClose && !p.autoSkipped && deadlineAt(p) && deadlineAt(p) <= now;
+// Seulement dans les 48 h qui suivent la date limite : un vieux sondage oublié ne crée pas une séance (ni des mails) par surprise
+export const dueAutoClose = (p, now = Date.now()) => p.status === 'open' && p.autoClose && !p.autoSkipped && deadlineAt(p) && deadlineAt(p) <= now && now - deadlineAt(p) < 48 * 3600000;
+
+// ---------- Création de la séance (partagé : site et tâche automatique du serveur) ----------
+const needsPlace = (f) => f !== 'visio';
+const needsVisio = (f) => f !== 'presentiel';
+export const infoFilled = (format, v) => (!needsPlace(format) || (v?.place || '').trim()) && (!needsVisio(format) || (v?.visio || '').trim());
+export function infoDataOf(format, v) {
+  const info = { place: needsPlace(format) ? (v.place || '').trim() : '', visio: needsVisio(format) ? (v.visio || '').trim() : '', note: (v.note || '').trim() };
+  return info.place || info.visio || info.note ? { info, infoVersion: 1, infoAt: new Date() } : {};
+}
+// Réglages d'une clôture automatique (infos préparées, spot choisi)
+export function autoExtra(poll, spotInfoValue) {
+  const format = poll.format || 'hybride';
+  const prepared = { ...(spotInfoValue || { place: poll.place || '' }), ...(poll.sessionInfo || {}) };
+  return { format, notify: true, auto: true, spotId: poll.spotId || null, infoData: infoDataOf(format, prepared), needsInfo: !infoFilled(format, prepared) };
+}
+// Champs de la séance créée depuis un sondage (sans la date de création)
+export function sessionFromPoll(poll, option, extra = {}) {
+  const max = Number(poll.max) || null;
+  const min = Number(poll.min) || null;
+  const format = extra.format || poll.format || 'hybride';
+  const byMode = format === 'hybride' ? yesByMode(poll, option.id) : { pres: yesOrder(poll, option.id), visio: [] };
+  const split = splitPlaces(byMode.pres, max);
+  const attendees = [...split.inn, ...byMode.visio];
+  const waitlist = split.wait;
+  const modes = Object.fromEntries(byMode.visio.map((id) => [id, 'visio']));
+  const maybes = Object.keys(poll.votes || {}).filter((id) => poll.votes[id]?.[option.id] === 'maybe');
+  return {
+    title: poll.title, date: option.date, s: option.s, e: option.e,
+    format, modes, place: extra.place ?? poll.place ?? '', note: poll.description || '',
+    notify: extra.notify !== false,
+    mailReminders: poll.mailReminders !== false,
+    ...(extra.infoData || {}),
+    ...(extra.needsInfo ? { needsInfo: true, autoCreated: true } : extra.auto ? { autoCreated: true } : {}),
+    attendees, waitlist, maybes, max, min, spotId: extra.spotId ?? poll.spotId ?? null, audience: poll.audience || [], private: !!poll.private, invite: poll.invite || null, subject: poll.subject || null, respectSchedule: poll.respectSchedule !== false, pollId: poll.id, createdBy: poll.createdBy, createdByName: poll.createdByName,
+  };
+}

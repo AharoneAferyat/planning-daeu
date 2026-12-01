@@ -1306,3 +1306,6 @@ button.cat-info { display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
 .clamp-text { white-space: pre-line; overflow-wrap: anywhere; }
 .clamp-text.clamped { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
 .clamp-more { display: block; margin-top: 2px; }
+.expired-note { margin: 6px 0; padding: 6px 10px; border-radius: 10px; font-size: 13px; background: color-mix(in srgb, #F59E0B 14%, var(--surface)); color: #92400E; }
+[data-theme="dark"] .expired-note { color: #FCD34D; }
+.done-pill { background: var(--surface-2); color: var(--muted); font-weight: 800; }

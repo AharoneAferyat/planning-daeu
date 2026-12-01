@@ -8,6 +8,7 @@ import { DEFAULT_SETTINGS } from './config';
 import { fmt, fmtDayShort, newSalt, normalizeSlots, pinDigest, shortUA, toDate } from './utils';
 import { splitPlaces, yesByMode, yesOrder } from './places';
 import { inTestMode, isReadOnly, TEST_ID } from './testmode';
+import { sessionFromPoll } from './autoclose';
 
 // ---------- Historique ----------
 export async function log(type, actor, target = '', details = {}) {
@@ -250,26 +251,9 @@ export function mailEvent(type, id) {
   } catch { /* */ }
 }
 export async function closePoll(poll, option, extra, actor) {
-  const max = Number(poll.max) || null; // fixé par le sondage
-  const min = Number(poll.min) || null;
-  // Hybride : seuls les « Oui » en présentiel prennent les places ; les « Oui » en visio sont tous inscrits
-  const format = extra.format || poll.format || 'hybride';
-  const byMode = format === 'hybride' ? yesByMode(poll, option.id) : { pres: yesOrder(poll, option.id), visio: [] };
-  const split = splitPlaces(byMode.pres, max);
-  const attendees = [...split.inn, ...byMode.visio];
-  const waitlist = split.wait;
-  const modes = Object.fromEntries(byMode.visio.map((id) => [id, 'visio']));
-  // Les « Peut-être » restent rattachés à la séance : ils doivent confirmer (et ne voient les infos qu'après)
-  const maybes = Object.keys(poll.votes || {}).filter((id) => poll.votes[id]?.[option.id] === 'maybe');
-  const sRef = await addDoc(collection(db, 'sessions'), {
-    title: poll.title, date: option.date, s: option.s, e: option.e,
-    format, modes, place: extra.place ?? poll.place ?? '', note: poll.description || '',
-    notify: extra.notify !== false,
-    mailReminders: poll.mailReminders !== false,
-    ...(extra.infoData || {}),
-    ...(extra.needsInfo ? { needsInfo: true, autoCreated: true } : extra.auto ? { autoCreated: true } : {}),
-    attendees, waitlist, maybes, max, min, spotId: extra.spotId ?? poll.spotId ?? null, audience: poll.audience || [], private: !!poll.private, invite: poll.invite || null, subject: poll.subject || null, respectSchedule: poll.respectSchedule !== false, pollId: poll.id, createdBy: poll.createdBy, createdByName: poll.createdByName, createdAt: serverTimestamp(),
-  });
+  const fields = sessionFromPoll(poll, option, extra);
+  const { attendees, waitlist, max } = fields;
+  const sRef = await addDoc(collection(db, 'sessions'), { ...fields, createdAt: serverTimestamp() });
   await updateDoc(doc(db, 'polls', poll.id), { status: 'closed', finalOptionId: option.id, sessionId: sRef.id, closedAt: serverTimestamp(), ...(extra.auto ? { autoClosed: true } : {}) });
   await log('poll_close', actor, poll.title, { date: `${fmtDayShort(option.date)} ${fmt(option.s)}–${fmt(option.e)}`, inscrits: attendees.length, attente: waitlist.length, places: max || 'illimité' });
   mailEvent('created', sRef.id);
@@ -756,3 +740,4 @@ export async function skipAutoClose(poll) {
   await updateDoc(doc(db, 'polls', poll.id), { autoSkipped: Date.now() });
   await log('poll_close', 'Automatique', poll.title, { info: 'date limite passée, aucune date avec des « Oui » : pas de séance créée' });
 }
+
